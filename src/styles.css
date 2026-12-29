@@ -1,0 +1,102 @@
+:root {
+  --ink: #3b2314;
+  --paper: #fff7ec;
+  --orange: #f28a3a;
+  --green: #3fae6b;
+  --red: #e2504a;
+  font-family: "Baloo 2", "Comic Sans MS", "Chalkboard SE", system-ui, sans-serif;
+  color: var(--ink);
+}
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+body { background: linear-gradient(#bfe6ff, #e9f8d8); }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:disabled { cursor: default; opacity: 0.5; }
+
+.app {
+  min-height: 100%;
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 12px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.stars { font-size: 32px; letter-spacing: 2px; min-height: 40px; }
+.star { color: #ffffffaa; -webkit-text-stroke: 1.5px var(--ink); }
+.star.on { color: #ffcf33; }
+.options { display: flex; gap: 14px; font-size: 14px; }
+.options label { display: flex; align-items: center; gap: 4px; }
+
+.progress { height: 10px; border-radius: 5px; background: #ffffff99; overflow: hidden; }
+.progress div { height: 100%; background: var(--green); transition: width 0.4s; }
+
+.stage { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: center; min-height: 300px; }
+.fox { max-width: 340px; width: 100%; margin: 0 auto; }
+.avatar { width: 100%; height: auto; display: block; filter: drop-shadow(0 8px 0 #0001); transform-origin: 50% 90%; }
+.fox.speaking .avatar { animation: bob 0.9s ease-in-out infinite; }
+.fox.thinking .avatar, .fox.loading .avatar { animation: tilt 1.6s ease-in-out infinite; }
+.avatar-cheer { animation: jump 0.6s ease-in-out infinite !important; }
+@keyframes bob { 50% { transform: translateY(-4px) rotate(1deg); } }
+@keyframes tilt { 50% { transform: rotate(-5deg); } }
+@keyframes jump { 50% { transform: translateY(-16px); } }
+
+.board { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; }
+.card {
+  background: #fff;
+  border: 4px solid var(--ink);
+  border-radius: 28px;
+  padding: 12px 28px 16px;
+  text-align: center;
+  box-shadow: 0 8px 0 #0002;
+  animation: pop 0.3s ease-out;
+}
+.card.trophy { background: #fff3c2; }
+.picture { font-size: clamp(90px, 22vw, 170px); line-height: 1.1; }
+.label { font-size: 40px; font-weight: 700; }
+.label small { font-size: 22px; font-weight: 400; opacity: 0.7; }
+@keyframes pop { from { transform: scale(0.7); opacity: 0; } }
+
+.choices { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+.choice {
+  font-size: clamp(56px, 13vw, 96px);
+  line-height: 1.2;
+  padding: 6px 16px;
+  background: #fff;
+  border: 4px solid var(--ink);
+  border-radius: 24px;
+  box-shadow: 0 6px 0 #0002;
+}
+.choice:not(:disabled):active { transform: translateY(4px); box-shadow: 0 2px 0 #0002; }
+
+.captions { background: #ffffffcc; border-radius: 18px; padding: 10px 18px; text-align: center; min-height: 64px; }
+.captions p { margin: 0; }
+.captions .en { font-size: 24px; }
+.captions .pl { font-size: 17px; opacity: 0.75; margin-top: 4px; }
+
+.controls { display: flex; align-items: center; justify-content: center; gap: 16px; min-height: 92px; flex-wrap: wrap; }
+.talk, .start {
+  font-size: 28px;
+  font-weight: 700;
+  padding: 18px 40px;
+  border: 4px solid var(--ink);
+  border-radius: 999px;
+  background: var(--green);
+  color: #fff;
+  box-shadow: 0 6px 0 #0003;
+}
+.talk.recording { background: var(--red); animation: pulse 1s ease-in-out infinite; }
+.start { background: var(--orange); }
+.again { font-size: 28px; width: 64px; height: 64px; border-radius: 50%; border: 4px solid var(--ink); background: #fff; }
+@keyframes pulse { 50% { transform: scale(1.06); } }
+
+.hint { font-size: 24px; margin: 0; }
+.error { background: #ffe1df; border: 2px solid var(--red); border-radius: 12px; padding: 8px 14px; margin: 0; text-align: center; }
+.details { font: 13px ui-monospace, monospace; opacity: 0.7; text-align: center; margin: 0; }
+
+@media (max-width: 640px) {
+  .stage { grid-template-columns: 1fr; }
+  .fox { max-width: 220px; }
+}
