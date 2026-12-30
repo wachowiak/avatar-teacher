@@ -39,6 +39,16 @@ what it does and how to run it. This file holds what is not obvious from the cod
    reaction sound immediately and switches to the new picture on the sentence
    marked `show`.
 
+After every turn the lesson's state is saved as JSON on its row in `runs`
+(`saveState` and `restoreSession` in `server/lesson.ts`). Starting a lesson that
+has an unfinished run from the same day restores it instead of opening a new one,
+with a new Claude process. A new field in `Session` must be added to both
+functions, or a lesson that is carried on loses it.
+
+A full lesson also takes the pupil's weak words from other lessons
+(`weakWords` in `server/db.ts`, at most `reviewRoom` of them). Their answers are
+saved under the word's own id, so the word's status changes in its own lesson.
+
 ## Rules that are easy to break
 
 - **Never store audio.** Only text transcripts are saved. This is a promise to the

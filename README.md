@@ -19,6 +19,10 @@ computer, and the speech models run locally.
 - **In a lesson** a wrong answer gets a hint and a second try. After that the
   teacher says the word and the child repeats it three times. A word counts as
   learnt after right answers on two different days.
+- **Weak words come back.** A word the child got wrong in a final check is added
+  to their next new lesson, one to three at a time, until it is answered right.
+- **A lesson that was left can be carried on.** The same day, "Carry on" opens it
+  where it stopped. From the next day it starts again from the beginning.
 
 ## Requirements
 
@@ -84,7 +88,7 @@ start afresh.
   | File | What it guards |
   |---|---|
   | `test/match.test.ts` | Words a child says are still recognised, and other words are not |
-  | `test/lesson.test.ts` | Lesson rules: tries, hints, the drill, stars, and that every lesson ends |
+  | `test/lesson.test.ts` | Lesson rules: tries, hints, the drill, stars, weak words, carrying on, and that every lesson ends |
   | `test/units.test.ts` | The checks on the teacher's line, the word-list reader, input checks |
   | `test/db.test.ts` | Saved lessons, today's lesson, when a word counts as learnt or weak |
   | `test/api.test.ts` | Whole lessons over the API, and what is saved afterwards |
@@ -115,8 +119,7 @@ start afresh.
 
 ## Not built yet
 
-Resuming an interrupted lesson, mixing weak words from old lessons into new ones,
-grammar lessons, quizzes and writing for older children, editing a saved lesson,
+Grammar lessons, quizzes and writing for older children, editing a saved lesson,
 a family login, and hosting so that it works on a tablet or phone.
 
 ## Licence

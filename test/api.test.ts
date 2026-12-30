@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
+import * as db from "../server/db.ts";
 import { ANIMALS, call, events, playLesson, seed, speak, startServer, tap, type TestServer } from "./helpers.ts";
 
 let t: TestServer;
@@ -33,7 +34,7 @@ describe("setting up", () => {
     const { childId, lessonId } = await seed(t);
     const home = (await call(t, "GET", `/api/children/${childId}/home`)).json;
     assert.equal(home.child.name, "Ola");
-    assert.deepEqual(home.today, { id: lessonId, title: "Animals", words: 3, done: false, lastStars: null });
+    assert.deepEqual(home.today, { id: lessonId, title: "Animals", words: 3, done: false, lastStars: null, lastTotal: null, inProgress: false });
     assert.deepEqual(home.lessons, []);
   });
 
@@ -152,6 +153,83 @@ describe("a lesson over the API", () => {
     assert.ok(!/cat/i.test(text), text);
     const done = list.at(-1)!;
     assert.equal(done.type === "done" && done.timings.claudeFallback, true);
+  });
+});
+
+describe("carrying on and practising again", () => {
+  const sessionOf = (reply: Awaited<ReturnType<typeof call>>) => {
+    const first = events(reply)[0];
+    return first.type === "verdict" ? first.sessionId : "";
+  };
+
+  it("carries an interrupted lesson on where it stopped, under the same saved run", async () => {
+    const { childId, lessonId } = await seed(t);
+    const id = sessionOf(await call(t, "POST", "/api/lesson/start", { lessonId }));
+    await speak(t, id, "cat");
+    await speak(t, id, "dog");
+    assert.equal((await call(t, "GET", `/api/children/${childId}/home`)).json.today.inProgress, true);
+
+    const closed = t.closedTeachers;
+    const back = await call(t, "POST", "/api/lesson/start", { lessonId });
+    const list = events(back);
+    const again = sessionOf(back);
+    assert.notEqual(again, id);
+    assert.equal(t.closedTeachers, closed + 1, "the teacher of the lesson that was left is stopped");
+    assert.equal((await speak(t, id, "bird")).status, 404, "the old lesson is closed");
+    t.heard.length = 0; // the refused turn was never listened to
+    const verdict = list[0];
+    assert.deepEqual(verdict.type === "verdict" && [verdict.screen.phase, verdict.screen.label, verdict.screen.progress.done], ["teach", "bird", 2]);
+    assert.match(list.flatMap((e) => (e.type === "speech" ? [e.text] : [])).join(" "), /Welcome back/);
+
+    const session = t.sessions.get(again)!.session;
+    for (let turns = 0; session.steps[session.at]; turns++) {
+      assert.ok(turns < 50);
+      const step = session.steps[session.at];
+      if (step.kind === "tap") await tap(t, again, step.word.id);
+      else await speak(t, again, step.word.word);
+    }
+    const [lesson] = (await call(t, "GET", `/api/parent/children/${childId}/results`)).json;
+    assert.equal(lesson.runs.length, 1, "one run, not two");
+    assert.equal(lesson.runs[0].stars, 3);
+    const home = (await call(t, "GET", `/api/children/${childId}/home`)).json;
+    assert.equal(home.today, null);
+    assert.equal(home.lessons[0].inProgress, false);
+
+    // Once finished, starting it again is a new run from the beginning.
+    const anew = events(await call(t, "POST", "/api/lesson/start", { lessonId }))[0];
+    assert.equal(anew.type === "verdict" && anew.screen.progress.done, 0);
+  });
+
+  it("starts afresh when what was saved cannot be used", async () => {
+    const { lessonId } = await seed(t);
+    const id = sessionOf(await call(t, "POST", "/api/lesson/start", { lessonId }));
+    await speak(t, id, "cat");
+    db.saveRunState(t.sessions.get(id)!.runId, "{ broken");
+    const first = events(await call(t, "POST", "/api/lesson/start", { lessonId }))[0];
+    assert.equal(first.type === "verdict" && first.screen.progress.done, 0);
+  });
+
+  it("brings a weak word from an earlier lesson into the next one, where it can be put right", async () => {
+    const { childId, lessonId: old } = await seed(t);
+    await playLesson(t, old, "full", (word) => (word === "dog" ? "banana" : word));
+    const fruit = [
+      { word: "apple", pl: "jabłko", emoji: "🍎" },
+      { word: "pear", pl: "gruszka", emoji: "🍐" },
+      { word: "plum", pl: "śliwka", emoji: "🍑" },
+    ];
+    const next = (await call(t, "POST", "/api/parent/lessons", { childId, title: "Fruit", words: fruit })).json.lessons[0];
+    const { events: list } = await playLesson(t, next);
+    const first = list[0];
+    assert.deepEqual(first.type === "verdict" && [first.screen.label, first.screen.totalStars], ["dog", 4]);
+
+    const results = (await call(t, "GET", `/api/parent/children/${childId}/results`)).json;
+    const byId = (id: number) => results.find((l: { id: number }) => l.id === id);
+    assert.equal(byId(old).words.find((w: { word: string }) => w.word === "dog").status, "practising", "no longer weak");
+    assert.deepEqual({ stars: byId(next).runs[0].stars, total: byId(next).runs[0].total }, { stars: 4, total: 4 });
+    const home = (await call(t, "GET", `/api/children/${childId}/home`)).json;
+    assert.deepEqual(home.lessons.find((l: { id: number }) => l.id === next), {
+      id: next, title: "Fruit", words: 3, done: true, lastStars: 4, lastTotal: 4, inProgress: false,
+    });
   });
 });
 

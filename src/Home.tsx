@@ -38,10 +38,11 @@ export function Picker({ onPick }: { onPick: (childId: number) => void }) {
 
 function Stars({ lesson }: { lesson: LessonSummary }) {
   if (lesson.lastStars === null) return null;
+  const total = lesson.lastTotal ?? lesson.words;
   return (
-    <span className="mini-stars" aria-label={`${lesson.lastStars} of ${lesson.words} stars`}>
+    <span className="mini-stars" aria-label={`${lesson.lastStars} of ${total} stars`}>
       {"★".repeat(lesson.lastStars)}
-      <span className="off">{"★".repeat(Math.max(0, lesson.words - lesson.lastStars))}</span>
+      <span className="off">{"★".repeat(Math.max(0, total - lesson.lastStars))}</span>
     </span>
   );
 }
@@ -81,7 +82,7 @@ export function ChildHomePage({ childId, onBack, onStart }: HomeProps) {
 
           {home.today ? (
             <button className="start today" onClick={() => start(home.today!.id, "full")}>
-              ▶ Today's lesson
+              {home.today.inProgress ? "▶ Carry on" : "▶ Today's lesson"}
               {home.child.reads && <small>{home.today.title}</small>}
             </button>
           ) : (

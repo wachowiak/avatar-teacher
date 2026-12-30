@@ -150,3 +150,57 @@ describe("the transcript", () => {
     assert.deepEqual(db.getTranscript(run).map((l) => [l.who, l.text]), [["teacher", "What is this?"], ["child", "cat"]]);
   });
 });
+
+describe("weak words for a later lesson", () => {
+  it("are the pupil's words last answered wrongly, longest-waiting first, from other lessons only", () => {
+    const child = pupil();
+    const [old] = db.addLessons(child, "Old", words(4), 6);
+    const [fresh] = db.addLessons(child, "New", words(2), 6);
+    const [w0, w1, w2] = db.getLesson(old)!.words.map((w) => Number(w.id));
+    const mine = Number(db.getLesson(fresh)!.words[0].id);
+    const run = db.startRun(old, "full", 4);
+    db.addAnswer(run, w2, false); // wrong, and still wrong
+    db.addAnswer(run, w0, false); // wrong, then put right
+    db.addAnswer(run, w0, true);
+    db.addAnswer(run, w1, true); // right, then wrong
+    db.addAnswer(run, w1, false);
+    db.addAnswer(db.startRun(fresh, "full", 2), mine, false);
+    assert.deepEqual(db.weakWords(child, fresh).map((w) => Number(w.id)), [w2, w1]);
+    assert.deepEqual(db.weakWords(child, old).map((w) => Number(w.id)), [mine]);
+  });
+
+  it("never come from another pupil", () => {
+    const [theirs] = db.addLessons(pupil(), "Theirs", words(1), 6);
+    db.addAnswer(db.startRun(theirs, "full", 1), Number(db.getLesson(theirs)!.words[0].id), false);
+    const me = pupil();
+    const [mine] = db.addLessons(me, "Mine", words(1), 6);
+    assert.deepEqual(db.weakWords(me, mine), []);
+  });
+});
+
+describe("an unfinished lesson", () => {
+  it("can be carried on the same day, but not on a later one or once finished", () => {
+    const child = pupil();
+    const [id] = db.addLessons(child, "Open", words(2), 6);
+    const run = db.startRun(id, "full", 2);
+    assert.equal(db.openRun(id, "full"), null, "nothing saved yet");
+    db.saveRunState(run, "{}", "2026-01-05");
+    assert.deepEqual(db.openRun(id, "full", "2026-01-05"), { runId: run, state: "{}" });
+    assert.equal(db.openRun(id, "recheck", "2026-01-05"), null);
+    assert.equal(db.openRun(id, "full", "2026-01-06"), null);
+    assert.equal(db.childHome(child, "2026-01-05")!.today!.inProgress, true);
+    assert.equal(db.childHome(child, "2026-01-06")!.today!.inProgress, false);
+    db.finishRun(run, 2);
+    assert.equal(db.openRun(id, "full", "2026-01-05"), null);
+    db.saveRunState(run, "{}", "2026-01-05");
+    assert.equal(db.openRun(id, "full", "2026-01-05"), null, "a finished lesson cannot be opened again");
+  });
+
+  it("knows whether its words are all still there", () => {
+    const [id] = db.addLessons(pupil(), "There", words(2), 6);
+    const ids = db.getLesson(id)!.words.map((w) => Number(w.id));
+    assert.equal(db.wordsExist(ids), true);
+    db.deleteLesson(id);
+    assert.equal(db.wordsExist(ids), false);
+  });
+});

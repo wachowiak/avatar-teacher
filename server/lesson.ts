@@ -74,8 +74,31 @@ function shuffled<T>(items: T[]): T[] {
   return out;
 }
 
-export function newSession(id: string, lesson: { title: string; words: Word[] }, mode: Mode = "full"): Session {
-  const words = lesson.words;
+/** How many weak words from earlier lessons may join a lesson of this many new words. */
+export const reviewRoom = (newWords: number) => Math.min(3, Math.max(1, Math.floor(newWords / 3)));
+
+/**
+ * `review` holds weak words from the pupil's earlier lessons. In a full lesson
+ * they are gone over again first, then played and checked together with the new
+ * words. Ones the lesson already has, and ones beyond the room for them, are left out.
+ */
+export function newSession(
+  id: string,
+  lesson: { title: string; words: Word[] },
+  mode: Mode = "full",
+  review: Word[] = [],
+): Session {
+  const own = new Set(lesson.words.map((w) => w.word.toLowerCase()));
+  const again: Word[] = [];
+  if (mode === "full") {
+    for (const w of review) {
+      if (again.length >= reviewRoom(lesson.words.length)) break;
+      if (own.has(w.word.toLowerCase())) continue;
+      own.add(w.word.toLowerCase());
+      again.push({ ...w, review: true });
+    }
+  }
+  const words = [...again, ...lesson.words];
   const steps: Step[] = [];
   if (mode === "full") {
     steps.push(...words.map((word): Step => ({ kind: "teach", word })));
@@ -152,6 +175,14 @@ function ask(s: Session): Part & { mustSay: string | null; mustNotSay: string | 
   const firstOfKind = !prev || prev.kind !== step.kind;
   if (step.kind === "teach") {
     const shown = step.word.emoji ? `A picture for "${w}" is now on the screen` : `The word "${w}" is now written on the screen`;
+    if (step.word.review) {
+      return {
+        brief: `${shown}. It is a word from an earlier lesson that the child found hard. Say you will practise it once more, say "${w}" clearly, and ask the child to say "${w}".`,
+        fallback: `Do you remember this one? ${w}. Can you say ${w}?`,
+        mustSay: w,
+        mustNotSay: null,
+      };
+    }
     return {
       brief: `${shown}. Present the English word "${w}" in a short natural sentence, saying it clearly, and ask the child to say "${w}".`,
       fallback: `Look! ${w}. Can you say ${w}?`,
@@ -227,6 +258,95 @@ export function start(s: Session): Directive {
     },
     "happy",
   );
+}
+
+/**
+ * The first line after an interrupted lesson is opened again. The step the child
+ * was on is asked afresh; a repeat drill carries on, since its result is already saved.
+ */
+export function resume(s: Session): Directive {
+  const step = current(s);
+  s.silent = 0;
+  if (step && step.kind !== "tap" && s.drill) {
+    const w = step.word.word;
+    return directive(
+      s,
+      {
+        brief: `The child is back after a break to carry on with the lesson. Welcome them back in a few words, then say the word "${w}" and ask them to say "${w}" after you.`,
+        fallback: `Welcome back! Say it with me: ${w}!`,
+        quiet: true,
+      },
+      "happy",
+      { same: { mustSay: w, mustNotSay: null } },
+    );
+  }
+  s.tries = 0;
+  s.drill = null;
+  return directive(
+    s,
+    {
+      brief: "The child is back after a break to carry on with the lesson. Welcome them back in a few words.",
+      fallback: "Welcome back! Let us carry on.",
+      quiet: true,
+    },
+    "happy",
+  );
+}
+
+// ---- keeping a lesson between visits
+
+const isCount = (n: unknown, max = 1000): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= max;
+
+/** The lesson as text, saved after every turn so that it can be carried on later. */
+export function saveState(s: Session): string {
+  return JSON.stringify({
+    v: 1,
+    title: s.title,
+    mode: s.mode,
+    words: s.words,
+    steps: s.steps.map((x) => ({ kind: x.kind, word: x.word.id, choices: x.kind === "tap" ? x.choices.map((c) => c.id) : undefined })),
+    at: s.at,
+    tries: s.tries,
+    silent: s.silent,
+    drill: s.drill,
+    weak: [...s.weak],
+    stars: s.stars,
+  });
+}
+
+/** The saved lesson under a new id, or null when the text is not a lesson that can be carried on. */
+export function restoreSession(id: string, saved: string): Session | null {
+  try {
+    const o = JSON.parse(saved);
+    if (o?.v !== 1 || typeof o.title !== "string" || (o.mode !== "full" && o.mode !== "recheck")) return null;
+    if (!Array.isArray(o.words) || o.words.length === 0 || !Array.isArray(o.steps) || !Array.isArray(o.weak)) return null;
+    const words: Word[] = [];
+    for (const w of o.words) {
+      if (typeof w?.id !== "string" || typeof w.word !== "string" || !w.word || typeof w.pl !== "string") return null;
+      if (w.emoji !== null && typeof w.emoji !== "string") return null;
+      words.push({ id: w.id, word: w.word, pl: w.pl, emoji: w.emoji, ...(w.review === true ? { review: true } : {}) });
+    }
+    const byId = new Map(words.map((w) => [w.id, w]));
+    const steps: Step[] = [];
+    for (const x of o.steps) {
+      const word = byId.get(x?.word);
+      if (!word) return null;
+      if (x.kind === "teach" || x.kind === "check") steps.push({ kind: x.kind, word });
+      else if (x.kind === "tap" && Array.isArray(x.choices)) {
+        const choices: Word[] = x.choices.map((c: unknown) => byId.get(c as string));
+        if (!word.emoji || choices.some((c) => !c?.emoji) || !choices.includes(word)) return null;
+        steps.push({ kind: "tap", word, choices });
+      } else return null;
+    }
+    // Only a lesson that still has something left to do can be carried on.
+    if (!isCount(o.at) || o.at >= steps.length || !isCount(o.tries) || !isCount(o.silent) || !isCount(o.stars, words.length)) return null;
+    const drill = o.drill === null ? null : { good: o.drill?.good, attempts: o.drill?.attempts };
+    if (drill && (!isCount(drill.good) || !isCount(drill.attempts) || steps[o.at].kind !== "check")) return null;
+    const weak = new Set<string>(o.weak.filter((w: unknown) => typeof w === "string"));
+    return { id, title: o.title, mode: o.mode, words, steps, at: o.at, tries: o.tries, silent: o.silent, drill, weak, stars: o.stars };
+  } catch {
+    return null;
+  }
 }
 
 const NOT_HEARD: Part = {

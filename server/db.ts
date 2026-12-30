@@ -47,7 +47,9 @@ db.exec(`
     started_at TEXT NOT NULL,
     finished_at TEXT,
     stars INTEGER NOT NULL DEFAULT 0,
-    total INTEGER NOT NULL
+    total INTEGER NOT NULL,
+    state TEXT,                        -- an unfinished lesson as JSON, to carry on from
+    state_day TEXT                     -- local date the state was saved
   );
   CREATE TABLE IF NOT EXISTS answers (
     id INTEGER PRIMARY KEY,
@@ -70,6 +72,13 @@ type Row = Record<string, string | number | null>;
 const all = (sql: string, ...args: (string | number | null)[]) => db.prepare(sql).all(...args) as Row[];
 const one = (sql: string, ...args: (string | number | null)[]) => db.prepare(sql).get(...args) as Row | undefined;
 const run = (sql: string, ...args: (string | number | null)[]) => Number(db.prepare(sql).run(...args).lastInsertRowid);
+
+// Columns added after the first version; a database made before them gets them here.
+{
+  const have = new Set(all("PRAGMA table_info(runs)").map((r) => r.name));
+  if (!have.has("state")) db.exec("ALTER TABLE runs ADD COLUMN state TEXT");
+  if (!have.has("state_day")) db.exec("ALTER TABLE runs ADD COLUMN state_day TEXT");
+}
 
 const now = () => new Date().toISOString();
 /** The local calendar day, which is what "two different days" means to a family. */
@@ -147,17 +156,20 @@ export function getLesson(id: number): { id: number; childId: number; title: str
 }
 
 /** What a pupil sees after tapping their picture. */
-export function childHome(childId: number): ChildHome | null {
+export function childHome(childId: number, day = today()): ChildHome | null {
   const child = getChild(childId);
   if (!child) return null;
   const rows = all(
     `SELECT l.id, l.title, l.batch, l.position, l.created_at,
             (SELECT COUNT(*) FROM words w WHERE w.lesson_id = l.id) AS words,
             (SELECT COUNT(*) FROM runs r WHERE r.lesson_id = l.id AND r.mode = 'full' AND r.finished_at IS NOT NULL) AS done,
-            (SELECT r.stars FROM runs r WHERE r.lesson_id = l.id AND r.finished_at IS NOT NULL ORDER BY r.id DESC LIMIT 1) AS last_stars
+            (SELECT r.stars FROM runs r WHERE r.lesson_id = l.id AND r.finished_at IS NOT NULL ORDER BY r.id DESC LIMIT 1) AS last_stars,
+            (SELECT r.total FROM runs r WHERE r.lesson_id = l.id AND r.finished_at IS NOT NULL ORDER BY r.id DESC LIMIT 1) AS last_total,
+            (SELECT COUNT(*) FROM runs r WHERE r.lesson_id = l.id AND r.mode = 'full' AND r.finished_at IS NULL
+                                           AND r.state IS NOT NULL AND r.state_day = ?) AS open
      FROM lessons l WHERE l.child_id = ?
      ORDER BY l.created_at DESC, l.position`,
-    childId,
+    day, childId,
   );
   const lessons = rows.map((r) => ({
     id: Number(r.id),
@@ -165,6 +177,8 @@ export function childHome(childId: number): ChildHome | null {
     words: Number(r.words),
     done: Number(r.done) > 0,
     lastStars: r.last_stars === null ? null : Number(r.last_stars),
+    lastTotal: r.last_total === null ? null : Number(r.last_total),
+    inProgress: Number(r.open) > 0,
   }));
   // Today's lesson: from the newest list the parent added, the first part not yet finished.
   const open = rows.filter((r) => Number(r.done) === 0);
@@ -184,7 +198,48 @@ export function startRun(lessonId: number, mode: string, total: number): number 
 }
 
 export function finishRun(runId: number, stars: number) {
-  run("UPDATE runs SET finished_at = ?, stars = ? WHERE id = ?", now(), stars, runId);
+  run("UPDATE runs SET finished_at = ?, stars = ?, state = NULL, state_day = NULL WHERE id = ?", now(), stars, runId);
+}
+
+/** Keeps where an unfinished lesson has got to. `day` is only passed by tests. */
+export function saveRunState(runId: number, state: string, day = today()) {
+  run("UPDATE runs SET state = ?, state_day = ? WHERE id = ? AND finished_at IS NULL", state, day, runId);
+}
+
+/**
+ * The lesson to carry on with: the newest unfinished run of this lesson that was
+ * last touched today. One left since an earlier day is started afresh instead,
+ * because the words taught then need teaching again.
+ */
+export function openRun(lessonId: number, mode: string, day = today()): { runId: number; state: string } | null {
+  const r = one(
+    `SELECT id, state FROM runs
+     WHERE lesson_id = ? AND mode = ? AND finished_at IS NULL AND state IS NOT NULL AND state_day = ?
+     ORDER BY id DESC LIMIT 1`,
+    lessonId, mode, day,
+  );
+  return r ? { runId: Number(r.id), state: String(r.state) } : null;
+}
+
+/** Whether every one of these words is still in the database. */
+export function wordsExist(ids: number[]): boolean {
+  return ids.every((id) => one("SELECT 1 AS ok FROM words WHERE id = ?", id) !== undefined);
+}
+
+/**
+ * The pupil's weak words from lessons other than this one: those whose latest
+ * final-check answer was wrong. The one that has waited longest comes first.
+ */
+export function weakWords(childId: number, exceptLessonId: number): Word[] {
+  return all(
+    `SELECT w.id, w.word, w.pl, w.emoji
+     FROM words w
+     JOIN lessons l ON l.id = w.lesson_id
+     JOIN answers a ON a.id = (SELECT MAX(id) FROM answers WHERE word_id = w.id)
+     WHERE l.child_id = ? AND l.id != ? AND a.correct = 0
+     ORDER BY a.id`,
+    childId, exceptLessonId,
+  ).map((w): Word => ({ id: String(w.id), word: String(w.word), pl: String(w.pl), emoji: w.emoji === null ? null : String(w.emoji) }));
 }
 
 /** `day` is only passed by tests, which cannot wait until tomorrow. */

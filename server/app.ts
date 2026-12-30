@@ -7,7 +7,7 @@ import type { Clips, StreamEvent, WordDraft } from "../shared/types.ts";
 import { teacherLine, type TeacherLike } from "./claude.ts";
 import * as db from "./db.ts";
 import type { Hearing } from "./hear.ts";
-import { newSession, onSpeech, onTap, start, tapLabel, type Directive, type Session } from "./lesson.ts";
+import { newSession, onSpeech, onTap, restoreSession, resume, saveState, start, tapLabel, type Directive, type Session } from "./lesson.ts";
 import { RateLimiter } from "./limit.ts";
 import { sentences } from "./sentences.ts";
 import * as v from "./validate.ts";
@@ -84,6 +84,10 @@ export function createApp(deps: Deps, options: Options = {}) {
     try {
       live.lastUsed = Date.now();
       const { d, heard, said, sttMs } = await work();
+      // The lesson was opened again elsewhere while this turn was being heard: that one carries on, not this.
+      if (sessions.get(live.session.id) !== live) throw new Error("the lesson was reopened during a turn");
+      // Saved at once, so a lesson that is left or cut off from here on carries on at the right place.
+      if (d.screen.phase !== "done") db.saveRunState(live.runId, saveState(live.session));
       db.addTranscript(live.runId, "child", said);
       if (d.result) db.addAnswer(live.runId, Number(d.result.wordId), d.result.correct);
       send({
@@ -208,16 +212,24 @@ export function createApp(deps: Deps, options: Options = {}) {
         const oldest = [...sessions.values()].sort((a, b) => a.lastUsed - b.lastUsed)[0];
         drop(oldest.session.id);
       }
-      const session = newSession(randomUUID(), lesson, mode);
+      // A lesson left part-way today carries on where it stopped.
+      const open = db.openRun(lesson.id, mode);
+      const kept = open && restoreSession(randomUUID(), open.state);
+      const resumed = open && kept && db.wordsExist(kept.words.map((w) => Number(w.id))) ? { runId: open.runId, session: kept } : null;
+      if (resumed) {
+        // The same lesson may still be open from before the pupil left.
+        for (const [id, other] of sessions) if (other.runId === resumed.runId) drop(id);
+      }
+      const session = resumed?.session ?? newSession(randomUUID(), lesson, mode, mode === "full" ? db.weakWords(lesson.childId, lesson.id) : []);
       const live: Live = {
         session,
         teacher: deps.newTeacher(),
-        runId: db.startRun(lesson.id, mode, lesson.words.length),
+        runId: resumed?.runId ?? db.startRun(lesson.id, mode, session.words.length),
         lastUsed: Date.now(),
         busy: false,
       };
       sessions.set(session.id, live);
-      return reply(res, live, async () => ({ d: start(session), heard: "", said: "", sttMs: 0 }));
+      return reply(res, live, async () => ({ d: resumed ? resume(session) : start(session), heard: "", said: resumed ? "[came back]" : "", sttMs: 0 }));
     }),
   );
 

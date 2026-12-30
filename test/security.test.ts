@@ -465,9 +465,13 @@ describe("floods", () => {
 
   it("limits how often the costly actions can be started", async () => {
     const t = await startServer({ rate: { all: 1e9, costly: 3, wrongPins: 5 } });
-    const { lessonId } = await seed(t);
+    // A different lesson each time: starting the same one again would carry it on, not open another.
     const starts: Reply[] = [];
-    for (let i = 0; i < 3; i++) starts.push(await call(t, "POST", "/api/lesson/start", { lessonId }));
+    let lessonId = 0;
+    for (let i = 0; i < 3; i++) {
+      ({ lessonId } = await seed(t));
+      starts.push(await call(t, "POST", "/api/lesson/start", { lessonId }));
+    }
     assert.deepEqual(starts.map((r) => r.status), [200, 200, 200]);
     assert.equal((await call(t, "POST", "/api/lesson/start", { lessonId })).status, 429);
     assert.equal((await call(t, "POST", "/api/parent/propose", { text: "cat" })).status, 429);
@@ -477,9 +481,9 @@ describe("floods", () => {
 
   it("keeps the number of open lessons bounded and stops the oldest teacher", async () => {
     const t = await startServer({ maxSessions: 3 });
-    const { lessonId } = await seed(t);
     const opened: string[] = [];
     for (let i = 0; i < 8; i++) {
+      const { lessonId } = await seed(t);
       const first = events(await call(t, "POST", "/api/lesson/start", { lessonId }))[0];
       opened.push(first.type === "verdict" ? first.sessionId : "");
     }

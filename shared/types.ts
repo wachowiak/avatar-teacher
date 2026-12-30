@@ -92,6 +92,10 @@ export interface LessonSummary {
   done: boolean;
   /** Stars in the most recent finished run, if any. */
   lastStars: number | null;
+  /** Stars that run could give: the lesson's words plus any weak ones brought in. */
+  lastTotal: number | null;
+  /** The pupil left this lesson part-way today; starting it carries on from there. */
+  inProgress: boolean;
 }
 
 export interface ChildHome {

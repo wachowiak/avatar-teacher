@@ -5,6 +5,8 @@ export interface Word {
   /** A picture for the word, or null when no emoji shows it clearly. */
   emoji: string | null;
   pl: string;
+  /** A weak word from an earlier lesson, brought into this one to be practised again. */
+  review?: boolean;
 }
 
 /** A built-in lesson for `npm run smoke`, which runs without the database. */
