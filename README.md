@@ -1,12 +1,32 @@
 # Avatar Teacher
 
-Pip the fox teaches English words by voice. In a lesson the child repeats each word,
-taps the right picture, then names each picture in a final check.
+A cartoon teacher that gives children spoken English lessons. Pip the fox says a
+word, the child repeats it, taps the right picture, and then names each picture in
+a final check. A parent supplies the words, usually the current school topic, and
+sees what each child has learnt.
+
+It is a family project and an early proof of concept: everything runs on one
+computer, and the speech models run locally.
+
+## How it works
 
 - **Pupils** tap their own picture, then "Today's lesson". Finished lessons can be
-  checked again.
+  checked again. A child who cannot read yet gets voice and pictures only.
 - **Parents** open the "For parents" link (http://localhost:5173/#/parent) to add
-  pupils, paste a word list for a lesson, and see results and transcripts.
+  pupils, paste a word list for a lesson, and see results and transcripts. Claude
+  proposes the Polish meaning and a picture for each word; the parent corrects
+  them before saving.
+- **In a lesson** a wrong answer gets a hint and a second try. After that the
+  teacher says the word and the child repeats it three times. A word counts as
+  learnt after right answers on two different days.
+
+## Requirements
+
+- Node.js 24 or newer (the app uses the built-in `node:sqlite`).
+- The [Claude Code](https://claude.com/claude-code) command line, installed and
+  logged in. The teacher's lines come from `claude -p`; no API key is used.
+- Chrome, with a microphone.
+- About 2 GB of disk for the speech and voice models.
 
 ## Run
 
@@ -16,16 +36,27 @@ npm run dev
 ```
 
 Open http://localhost:5173 in Chrome and allow the microphone. The first start
-downloads the voice and speech models (about 1 GB) into `node_modules`.
+downloads the voice and speech models into `node_modules`. Wait for the line
+`Models ready` in the terminal.
+
+Browsers only allow the microphone on `localhost` or a secure (https) address, so
+use the computer the server runs on.
 
 ## What it uses
 
 - **Teacher's words:** Claude, through the `claude` command line already logged in
-  on this computer. No API key.
+  on this computer.
 - **Voice:** Kokoro (Apache 2.0), runs locally.
 - **Understanding the child:** two local models. Moonshine (MIT) listens first and
   answers in about 30 ms; Whisper small.en (MIT) gives a second opinion, about
   1.4 s, only when the first did not hear the expected word.
+- **Storage:** one SQLite file.
+
+## What is saved
+
+Pupils, lessons, the outcome of every final-check word, and the text of what was
+said are kept in `data/avatar-teacher.db`. No audio is stored. Delete the file to
+start afresh.
 
 ## Settings (environment variables)
 
@@ -38,24 +69,40 @@ downloads the voice and speech models (about 1 GB) into `node_modules`.
 | `TTS_SPEED` | `0.9` | Speaking speed |
 | `FAST_STT_MODEL` | `onnx-community/moonshine-base-ONNX` | Quick speech model; set to an empty value to use only Whisper |
 | `WHISPER_MODEL` | `Xenova/whisper-small.en` | Thorough speech model |
+| `PORT` | `3001` | Port of the server behind the page |
 
-## Check without a microphone
+## Checks
 
-`npm run smoke` plays a whole lesson: the voice model speaks a child's answers and
-the speech model transcribes them.
-
-## What is saved
-
-Pupils, lessons, the outcome of every final-check word, and the text of what was
-said are kept in `data/avatar-teacher.db` (SQLite). No audio is stored. Delete the
-file to start afresh.
+- `npm run typecheck` checks the types of the server and the page.
+- `npm run smoke` plays a whole lesson without a microphone: the voice model speaks
+  a child's answers and the speech model transcribes them. It takes a minute or
+  two and uses the logged-in Claude account.
 
 ## Where things are
 
-- `server/db.ts`: the database
-- `server/propose.ts`: Polish meanings and pictures proposed for a pasted word list
+| Path | What it holds |
+|---|---|
+| `server/index.ts` | The HTTP API; replies to a lesson turn are streamed in pieces |
+| `server/lesson.ts` | Lesson rules: tries, hints, the repeat drill, stars |
+| `server/match.ts` | Deciding by sound whether the child said the expected word |
+| `server/hear.ts`, `server/stt.ts` | Listening with the two speech models |
+| `server/claude.ts` | The teacher's lines, through `claude -p` |
+| `server/tts.ts` | The voice |
+| `server/propose.ts` | Polish meanings and pictures proposed for a pasted word list |
+| `server/db.ts` | The database |
+| `shared/types.ts` | Types used by both the server and the page |
+| `src/Lesson.tsx` | The lesson screen |
+| `src/Home.tsx` | The pupil picker and each pupil's page |
+| `src/Parent.tsx` | The parent page |
+| `src/Avatar.tsx` | The fox |
 
-- `server/lesson.ts`: lesson rules (tries, hints, the repeat drill, stars)
-- `server/match.ts`: deciding by sound whether the child said the expected word
-- `server/claude.ts`, `server/tts.ts`, `server/stt.ts`, `server/hear.ts`: teacher, voice, listening
-- `src/Lesson.tsx`, `src/Home.tsx`, `src/Parent.tsx`: the lesson, the pupil pages, the parent page
+## Not built yet
+
+Resuming an interrupted lesson, mixing weak words from old lessons into new ones,
+grammar lessons, quizzes and writing for older children, editing a saved lesson,
+a PIN on the parent page, and hosting so that it works on a tablet or phone.
+
+## Licence
+
+[MIT](LICENSE). The speech and voice models are downloaded at first start and keep
+their own licences, named above.

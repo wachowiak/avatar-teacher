@@ -2,6 +2,11 @@
   "name": "avatar-teacher",
   "private": true,
   "version": "0.1.0",
+  "description": "A cartoon teacher that gives children spoken English lessons",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n server,web -c blue,green \"tsx watch server/index.ts\" \"vite\"",

@@ -1,5 +1,22 @@
-node_modules
-dist
-.models
+# Dependencies and build output
+node_modules/
+dist/
+
+# Saved pupils, lessons and results (SQLite)
+data/
+
+# Downloaded speech and voice models, if cached outside node_modules
+.models/
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+
+# Logs and editor or system files
 *.log
-data
+.DS_Store
+.idea/
+.vscode/
+*.swp
