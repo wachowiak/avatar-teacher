@@ -96,7 +96,7 @@ function current(s: Session): Step | null {
   return s.steps[s.at] ?? null;
 }
 
-function said(s: Session, heard: string, word: string, mode: "strict" | "loose"): boolean {
+function matches(s: Session, heard: string, word: string, mode: "strict" | "loose"): boolean {
   return saidWord(heard, word, mode, s.words.map((w) => w.word));
 }
 
@@ -240,10 +240,16 @@ export function expectsWord(s: Session, heard: string): boolean {
   const step = current(s);
   if (!step || step.kind === "tap" || !heard) return false;
   const strict = step.kind === "check" && !s.drill;
-  return said(s, heard, step.word.word, strict ? "strict" : "loose");
+  return matches(s, heard, step.word.word, strict ? "strict" : "loose");
 }
 
-export function onSpeech(s: Session, heard: string): Directive {
+/** A transcript is quoted inside the brief for Claude, so it is kept short and plain. */
+export function plain(heard: string): string {
+  return heard.replace(/["“”\r\n\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+}
+
+export function onSpeech(s: Session, said: string): Directive {
+  const heard = plain(said);
   const step = current(s);
   if (!step) return directive(s, null, "cheer");
   const w = step.word.word;
@@ -262,7 +268,7 @@ export function onSpeech(s: Session, heard: string): Directive {
       goNext(s);
       return directive(s, { brief: "You still could not hear the child. Say that is okay and move on.", fallback: "That is okay, let us go on!", quiet: true }, "neutral");
     }
-    if (said(s, heard, w, "loose")) {
+    if (matches(s, heard, w, "loose")) {
       goNext(s);
       return directive(s, { brief: `The child repeated "${w}" well. Praise them in a few words.`, fallback: "Very good!" }, "happy");
     }
@@ -282,7 +288,7 @@ export function onSpeech(s: Session, heard: string): Directive {
   // The check.
   if (s.drill) {
     s.drill.attempts += 1;
-    const gotIt = said(s, heard, w, "loose");
+    const gotIt = matches(s, heard, w, "loose");
     if (gotIt) s.drill.good += 1;
     if (s.drill.good >= DRILL_GOOD_NEEDED) {
       goNext(s);
@@ -305,7 +311,7 @@ export function onSpeech(s: Session, heard: string): Directive {
 
   if (askAgain) return directive(s, NOT_HEARD, "thinking", { same: { mustSay: null, mustNotSay: w } });
 
-  if (said(s, heard, w, "strict")) {
+  if (matches(s, heard, w, "strict")) {
     s.stars += 1;
     goNext(s);
     return directive(

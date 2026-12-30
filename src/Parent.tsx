@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ChildInfo, LessonResults, TranscriptLine, WordDraft, WordStatus } from "../shared/types.ts";
-import { api } from "./api.ts";
+import { api, parentPin } from "./api.ts";
 
 const STATUS: Record<WordStatus, string> = {
   new: "not checked yet",
@@ -282,7 +282,55 @@ function Results({ pupils, childId, setChildId, version }: { pupils: ChildInfo[]
   );
 }
 
+interface PinStatus {
+  pinRequired: boolean;
+  ok: boolean;
+}
+
+/** Asks for the parent PIN when the server is set up with one. */
+function PinGate({ onOpen }: { onOpen: () => void }) {
+  const [pin, setPin] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    parentPin.set(pin);
+    try {
+      const status = await api.get<PinStatus>("/api/parent/status");
+      if (status.ok) return onOpen();
+      setError("That PIN is not right.");
+    } catch (err) {
+      setError((err as Error).message);
+    }
+    parentPin.clear();
+    setPin("");
+  }
+
+  return (
+    <section className="panel">
+      <h2>Parent PIN</h2>
+      <form className="row" onSubmit={submit}>
+        <input
+          type="password"
+          inputMode="numeric"
+          autoComplete="off"
+          autoFocus
+          aria-label="Parent PIN"
+          value={pin}
+          onChange={(e) => setPin(e.target.value)}
+        />
+        <button type="submit" disabled={!pin}>
+          Open
+        </button>
+      </form>
+      {error && <p className="error">{error}</p>}
+    </section>
+  );
+}
+
 export function Parent() {
+  const [open, setOpen] = useState<boolean | null>(null);
   const [children, setChildren] = useState<ChildInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [resultsFor, setResultsFor] = useState<number | null>(null);
@@ -292,6 +340,15 @@ export function Parent() {
     api.get<ChildInfo[]>("/api/children").then(setChildren, (e: Error) => setError(e.message));
   }, []);
   useEffect(reload, [reload]);
+  useEffect(() => {
+    api.get<PinStatus>("/api/parent/status").then(
+      (status) => {
+        if (!status.ok) parentPin.clear();
+        setOpen(status.ok);
+      },
+      (e: Error) => setError(e.message),
+    );
+  }, []);
 
   return (
     <main className="parent">
@@ -300,7 +357,8 @@ export function Parent() {
         <a href="#/">← Back to the lessons</a>
       </header>
       {error && <p className="error">{error}</p>}
-      {children && (
+      {open === false && <PinGate onOpen={() => setOpen(true)} />}
+      {open && children && (
         <>
           <Pupils pupils={children} reload={reload} />
           <NewLesson

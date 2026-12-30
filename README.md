@@ -70,10 +70,25 @@ start afresh.
 | `FAST_STT_MODEL` | `onnx-community/moonshine-base-ONNX` | Quick speech model; set to an empty value to use only Whisper |
 | `WHISPER_MODEL` | `Xenova/whisper-small.en` | Thorough speech model |
 | `PORT` | `3001` | Port of the server behind the page |
+| `HOST` | `127.0.0.1` | Address the server listens on. The default lets only this computer reach it |
+| `PARENT_PIN` | empty | When set, the parent page asks for this PIN. When empty, the parent page is open |
+| `ALLOWED_HOSTS` | empty | Other names the app may be opened under, separated by commas, besides `localhost` |
 
 ## Checks
 
 - `npm run typecheck` checks the types of the server and the page.
+- `npm test` runs the tests in `test/` in about a second. They need no models,
+  microphone or Claude account, and they use a database in memory, never the
+  saved one. `npm run check` runs the types and the tests together.
+
+  | File | What it guards |
+  |---|---|
+  | `test/match.test.ts` | Words a child says are still recognised, and other words are not |
+  | `test/lesson.test.ts` | Lesson rules: tries, hints, the drill, stars, and that every lesson ends |
+  | `test/units.test.ts` | The checks on the teacher's line, the word-list reader, input checks |
+  | `test/db.test.ts` | Saved lessons, today's lesson, when a word counts as learnt or weak |
+  | `test/api.test.ts` | Whole lessons over the API, and what is saved afterwards |
+  | `test/security.test.ts` | The PIN, malformed and oversized requests, injection, forged requests, floods |
 - `npm run smoke` plays a whole lesson without a microphone: the voice model speaks
   a child's answers and the speech model transcribes them. It takes a minute or
   two and uses the logged-in Claude account.
@@ -82,7 +97,9 @@ start afresh.
 
 | Path | What it holds |
 |---|---|
-| `server/index.ts` | The HTTP API; replies to a lesson turn are streamed in pieces |
+| `server/index.ts` | Starts the server with Claude, the voice and the speech models |
+| `server/app.ts` | The HTTP API; replies to a lesson turn are streamed in pieces |
+| `server/validate.ts`, `server/limit.ts` | Checks on what requests contain, and limits on how many arrive |
 | `server/lesson.ts` | Lesson rules: tries, hints, the repeat drill, stars |
 | `server/match.ts` | Deciding by sound whether the child said the expected word |
 | `server/hear.ts`, `server/stt.ts` | Listening with the two speech models |
@@ -100,7 +117,7 @@ start afresh.
 
 Resuming an interrupted lesson, mixing weak words from old lessons into new ones,
 grammar lessons, quizzes and writing for older children, editing a saved lesson,
-a PIN on the parent page, and hosting so that it works on a tablet or phone.
+a family login, and hosting so that it works on a tablet or phone.
 
 ## Licence
 

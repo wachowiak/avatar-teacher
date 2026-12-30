@@ -46,8 +46,14 @@ export interface Line {
   fallback: boolean;
 }
 
+/** What a lesson needs from the teacher; the tests supply a stand-in. */
+export interface TeacherLike {
+  ask(prompt: string): Promise<string>;
+  close(): void;
+}
+
 /** A conversation with Claude that lasts for one lesson. */
-export class Teacher {
+export class Teacher implements TeacherLike {
   private child: ChildProcessWithoutNullStreams | null = null;
   private buffer = "";
   private waiting: { resolve: (text: string) => void; reject: (e: Error) => void } | null = null;
@@ -155,7 +161,7 @@ function parse(reply: string, twoParts: boolean): { before: string; after: strin
 }
 
 export async function teacherLine(
-  teacher: Teacher,
+  teacher: TeacherLike,
   d: {
     before: { brief: string; fallback: string } | null;
     after: { brief: string; fallback: string };

@@ -8,8 +8,9 @@ what it does and how to run it. This file holds what is not obvious from the cod
 
 - `npm run dev`: server on port 3001 (restarts on file changes) and the page on
   http://localhost:5173. Wait for `Models ready` before testing.
-- `npm run typecheck`: run after every change. There is no linter and no unit test
-  suite.
+- `npm run typecheck`: run after every change. There is no linter.
+- `npm test`: run after every change; it takes about a second. The tests use
+  stand-ins for Claude, the voice and the speech models, and a database in memory.
 - `npm run smoke`: a whole lesson without a microphone. Takes a minute or two and
   uses the logged-in Claude account, so run it only after changing the lesson
   rules, matching, listening or the teacher prompt.
@@ -50,6 +51,10 @@ what it does and how to run it. This file holds what is not obvious from the cod
   compares by sound against the words of the lesson. Do not replace it with exact
   text comparison. A false "correct" costs little; a false "wrong" makes a
   7-year-old give up.
+- **Never trust what arrives.** Request bodies, ids and the child's transcript are
+  checked or cleaned before use; words and transcripts end up inside prompts, so
+  they are kept short and free of quotes and line breaks. Errors sent to the
+  page never carry internal details.
 - **Every loop needs an exit.** Silent turns, wrong repeats and drills all have
   limits in `server/lesson.ts`, so a dead microphone cannot trap a child.
 - **The teacher speaks English only.** Polish appears as subtitles and labels.
@@ -59,6 +64,19 @@ what it does and how to run it. This file holds what is not obvious from the cod
   second copy loads a second native image library and the process dies silently.
 - **Latency is a feature.** Keep the Claude process long-lived, the voice model on
   `fp32` (the `q8` variant is slower on Apple silicon), and replies streamed.
+
+## Tests
+
+- `server/app.ts` builds the API from the parts passed to `createApp`; `server/index.ts`
+  passes the real ones and `test/helpers.ts` passes stand-ins. Keep new slow or
+  external work behind that seam so it stays testable.
+- A new endpoint needs its input checked in `server/validate.ts`, and a new
+  `/api/parent/` endpoint must be added to the list in `test/security.test.ts`
+  that proves each one refuses a request without the PIN.
+- When a child's answer is matched wrongly in a real lesson, add the transcript
+  to `test/match.test.ts` before changing `server/match.ts`.
+- The tests do not cover the page itself, real speech, or what Claude writes;
+  `npm run smoke` and the headless run below cover those.
 
 ## Testing the page without a person
 

@@ -3,9 +3,9 @@
 
 import type { WordDraft } from "../shared/types.ts";
 import { askOnce } from "./claude.ts";
+import { isEmoji, isWord, LIMITS } from "./validate.ts";
 
 const MODEL = process.env.PROPOSE_MODEL ?? "sonnet";
-const MAX_WORDS = 60;
 
 const SYSTEM = `You prepare English vocabulary for a Polish schoolchild.
 For each English word or phrase you are given, write:
@@ -27,14 +27,13 @@ export function parseList(text: string): { word: string; pl: string }[] {
     const [left, ...right] = raw.split(/\s+[-–—=:]\s+|\t+/);
     const word = left.replace(/^[\s\d.)•*-]+/, "").trim();
     const key = word.toLowerCase();
-    if (!word || seen.has(key)) continue;
+    // Anything that is not an ordinary word is dropped: the entries go into a prompt.
+    if (!isWord(word) || seen.has(key)) continue;
     seen.add(key);
-    out.push({ word, pl: right.join(" ").trim() });
+    out.push({ word, pl: right.join(" ").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, LIMITS.pl) });
   }
-  return out.slice(0, MAX_WORDS);
+  return out.slice(0, LIMITS.wordsPerList);
 }
-
-const isEmoji = (text: string) => /^\p{Extended_Pictographic}/u.test(text) && [...new Intl.Segmenter().segment(text)].length === 1;
 
 export async function propose(text: string): Promise<{ words: WordDraft[]; note: string | null }> {
   const entries = parseList(text);
@@ -49,7 +48,7 @@ export async function propose(text: string): Promise<{ words: WordDraft[]; note:
       const line = lines[i]?.[0].toLowerCase() === e.word.toLowerCase() ? lines[i] : lines.find((l) => l[0].toLowerCase() === e.word.toLowerCase());
       let emoji = line && isEmoji(line[2]) && !used.has(line[2]) ? line[2] : null;
       if (emoji) used.add(emoji);
-      return { word: e.word, pl: e.pl || line?.[1] || "", emoji };
+      return { word: e.word, pl: e.pl || (line?.[1] ?? "").slice(0, LIMITS.pl), emoji };
     });
     return { words, note: null };
   } catch (e) {

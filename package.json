@@ -12,7 +12,9 @@
     "dev": "concurrently -k -n server,web -c blue,green \"tsx watch server/index.ts\" \"vite\"",
     "server": "tsx server/index.ts",
     "typecheck": "tsc --noEmit",
-    "smoke": "tsx server/smoke.ts"
+    "smoke": "tsx server/smoke.ts",
+    "test": "DB_FILE=:memory: tsx --test \"test/**/*.test.ts\"",
+    "check": "npm run typecheck && npm test"
   },
   "dependencies": {
     "@huggingface/transformers": "^3.8.1",

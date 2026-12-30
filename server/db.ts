@@ -187,8 +187,9 @@ export function finishRun(runId: number, stars: number) {
   run("UPDATE runs SET finished_at = ?, stars = ? WHERE id = ?", now(), stars, runId);
 }
 
-export function addAnswer(runId: number, wordId: number, correct: boolean) {
-  run("INSERT INTO answers (run_id, word_id, correct, day, at) VALUES (?, ?, ?, ?, ?)", runId, wordId, correct ? 1 : 0, today(), now());
+/** `day` is only passed by tests, which cannot wait until tomorrow. */
+export function addAnswer(runId: number, wordId: number, correct: boolean, day = today()) {
+  run("INSERT INTO answers (run_id, word_id, correct, day, at) VALUES (?, ?, ?, ?, ?)", runId, wordId, correct ? 1 : 0, day, now());
 }
 
 export function addTranscript(runId: number, who: "child" | "teacher", text: string) {

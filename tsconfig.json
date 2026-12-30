@@ -8,8 +8,21 @@
     "skipLibCheck": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "types": ["node", "vite/client"]
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": [
+      "node",
+      "vite/client"
+    ]
   },
-  "include": ["server", "src", "shared", "vite.config.ts"]
+  "include": [
+    "server",
+    "src",
+    "shared",
+    "test",
+    "vite.config.ts"
+  ]
 }
