@@ -15,7 +15,8 @@ const MODEL = process.env.TEACHER_MODEL ?? "haiku";
 const TIMEOUT_MS = Number(process.env.TEACHER_TIMEOUT_MS ?? 8000);
 
 const SYSTEM = `You are Pip, a friendly and slightly silly cartoon fox who teaches English to a Polish child who is a beginner.
-Each message tells you what just happened in the lesson and what to do next. Write exactly what Pip says out loud, now, in this one turn.
+Each message tells you what to say now, in this one turn. Write exactly what Pip says out loud.
+Some messages have two parts, "First:" (react to what the child just did) and "Then:" (start the next task). Answer those in two parts, EN1 and EN2. While EN1 is spoken the child still sees the old picture; the new one appears when EN2 starts. So EN1 must only react, and everything about the new task belongs in EN2.
 
 Rules:
 - English only, very simple words, short sentences. At most 18 words in total; shorter is better.
@@ -24,12 +25,22 @@ Rules:
 - If told not to say a word, do not say it in any form.
 - Plain spoken text only: no emojis, no stage directions, no quotation marks, no lists.
 
-Reply in exactly this format and nothing else:
+Reply in exactly one of these formats and nothing else.
+
+For a message with "First:" and "Then:":
+EN1: <Pip's reaction to First>
+EN2: <what Then asks for>
+PL: <both parts in natural Polish, for subtitles; keep the English word being taught in English>
+
+For any other message:
 EN: <what Pip says in English>
-PL: <the same line in natural Polish, for subtitles; keep the English word being taught in English>`;
+PL: <the same in natural Polish, for subtitles; keep the English word being taught in English>`;
 
 export interface Line {
-  say: string;
+  /** The reaction to the answer just given; empty when the line has only one part. */
+  before: string;
+  /** The new task, or the whole line when it has only one part. */
+  after: string;
   pl: string;
   fallback: boolean;
 }
@@ -128,31 +139,44 @@ export class Teacher {
   }
 }
 
-function parse(reply: string): { say: string; pl: string } | null {
-  const en = reply.match(/^\s*EN:\s*(.+?)\s*$/m)?.[1];
-  const pl = reply.match(/^\s*PL:\s*(.+?)\s*$/m)?.[1];
-  if (!en) return null;
+function parse(reply: string, twoParts: boolean): { before: string; after: string; pl: string } | null {
+  const field = (name: string) => reply.match(new RegExp(`^\\s*${name}:\\s*(.+?)\\s*$`, "m"))?.[1];
   const clean = (t: string) => t.replace(/[*_"“”„]/g, "").replace(/\p{Extended_Pictographic}/gu, "").trim();
-  return { say: clean(en), pl: clean(pl ?? "") };
+  const pl = clean(field("PL") ?? "");
+  if (twoParts) {
+    const before = field("EN1");
+    const after = field("EN2");
+    if (before && after) return { before: clean(before), after: clean(after), pl };
+  }
+  const whole = field("EN");
+  // A two-part message answered in one part still works: the picture then changes as the line starts.
+  return whole ? { before: "", after: clean(whole), pl } : null;
 }
 
 export async function teacherLine(
   teacher: Teacher,
-  d: { brief: string; fallback: string; mustSay: string | null; mustNotSay: string | null },
+  d: {
+    before: { brief: string; fallback: string } | null;
+    after: { brief: string; fallback: string };
+    mustSay: string | null;
+    mustNotSay: string | null;
+  },
 ): Promise<Line> {
   try {
-    const line = parse(await teacher.ask(d.brief));
-    if (!line || !line.say) throw new Error("reply was not in the EN/PL format");
-    const words = ` ${normalize(line.say)} `;
+    const prompt = d.before ? `First: ${d.before.brief}\nThen: ${d.after.brief}` : d.after.brief;
+    const line = parse(await teacher.ask(prompt), d.before !== null);
+    if (!line || !line.after) throw new Error("reply was not in the expected format");
+    const say = `${line.before} ${line.after}`;
+    const words = ` ${normalize(say)} `;
     if (d.mustSay && !words.includes(` ${normalize(d.mustSay)} `)) {
-      throw new Error(`reply left out the word "${d.mustSay}": ${line.say}`);
+      throw new Error(`reply left out the word "${d.mustSay}": ${say}`);
     }
-    if (d.mustNotSay && new RegExp(`\\b${d.mustNotSay}`, "i").test(line.say)) {
-      throw new Error(`reply gave away the word "${d.mustNotSay}": ${line.say}`);
+    if (d.mustNotSay && new RegExp(`\\b${d.mustNotSay}`, "i").test(say)) {
+      throw new Error(`reply gave away the word "${d.mustNotSay}": ${say}`);
     }
     return { ...line, fallback: false };
   } catch (e) {
     console.warn(`[claude] using the fallback line: ${(e as Error).message}`);
-    return { say: d.fallback, pl: "", fallback: true };
+    return { before: d.before?.fallback ?? "", after: d.after.fallback, pl: "", fallback: true };
   }
 }

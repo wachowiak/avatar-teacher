@@ -15,6 +15,5 @@ export const LESSON: { title: string; words: Word[] } = {
     { id: "fish", word: "fish", emoji: "🐟", pl: "ryba" },
     { id: "bird", word: "bird", emoji: "🐦", pl: "ptak" },
     { id: "horse", word: "horse", emoji: "🐴", pl: "koń" },
-    { id: "frog", word: "frog", emoji: "🐸", pl: "żaba" },
   ],
 };
