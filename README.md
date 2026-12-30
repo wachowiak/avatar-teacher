@@ -106,3 +106,7 @@ a PIN on the parent page, and hosting so that it works on a tablet or phone.
 
 [MIT](LICENSE). The speech and voice models are downloaded at first start and keep
 their own licences, named above.
+
+The agent skills in `.claude/skills/` are by Matt Pocock, copied from
+[mattpocock/skills](https://github.com/mattpocock/skills) under its MIT licence;
+see [.claude/skills/THIRD-PARTY-NOTICES.md](.claude/skills/THIRD-PARTY-NOTICES.md).
