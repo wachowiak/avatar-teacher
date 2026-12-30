@@ -4,7 +4,7 @@
 
 import type { Expression, Screen } from "../shared/types.ts";
 import { saidWord } from "./match.ts";
-import { LESSON, type Word } from "./words.ts";
+import type { Word } from "./words.ts";
 
 const TEACH_MAX_TRIES = 3;
 const DRILL_GOOD_NEEDED = 3;
@@ -17,8 +17,14 @@ type Step =
   | { kind: "tap"; word: Word; choices: Word[] }
   | { kind: "check"; word: Word };
 
+/** full: learn the words, play the tapping game, then the check. recheck: the check only. */
+export type Mode = "full" | "recheck";
+
 export interface Session {
   id: string;
+  title: string;
+  mode: Mode;
+  words: Word[];
   steps: Step[];
   at: number;
   tries: number;
@@ -55,10 +61,9 @@ export interface Directive {
   reaction: "good" | "retry" | null;
   screen: Screen;
   weakWords: string[];
+  /** Set on the turn where a word's final check is decided, to be saved. */
+  result: { wordId: string; correct: boolean } | null;
 }
-
-const VOCABULARY = LESSON.words.map((w) => w.word);
-const said = (heard: string, word: string, mode: "strict" | "loose") => saidWord(heard, word, mode, VOCABULARY);
 
 function shuffled<T>(items: T[]): T[] {
   const out = [...items];
@@ -69,21 +74,30 @@ function shuffled<T>(items: T[]): T[] {
   return out;
 }
 
-export function newSession(id: string): Session {
-  const words = LESSON.words;
-  const steps: Step[] = [
-    ...words.map((word): Step => ({ kind: "teach", word })),
-    ...shuffled(words).map((word): Step => {
-      const others = shuffled(words.filter((w) => w.id !== word.id)).slice(0, 2);
-      return { kind: "tap", word, choices: shuffled([word, ...others]) };
-    }),
-    ...shuffled(words).map((word): Step => ({ kind: "check", word })),
-  ];
-  return { id, steps, at: 0, tries: 0, silent: 0, drill: null, weak: new Set(), stars: 0 };
+export function newSession(id: string, lesson: { title: string; words: Word[] }, mode: Mode = "full"): Session {
+  const words = lesson.words;
+  const steps: Step[] = [];
+  if (mode === "full") {
+    steps.push(...words.map((word): Step => ({ kind: "teach", word })));
+    // The tapping game needs pictures: the word's own and two different ones to choose from.
+    const pictured = words.filter((w, i) => w.emoji && words.findIndex((o) => o.emoji === w.emoji) === i);
+    if (pictured.length >= 3) {
+      for (const word of shuffled(pictured)) {
+        const others = shuffled(pictured.filter((w) => w.id !== word.id)).slice(0, 2);
+        steps.push({ kind: "tap", word, choices: shuffled([word, ...others]) });
+      }
+    }
+  }
+  steps.push(...shuffled(words).map((word): Step => ({ kind: "check", word })));
+  return { id, title: lesson.title, mode, words, steps, at: 0, tries: 0, silent: 0, drill: null, weak: new Set(), stars: 0 };
 }
 
 function current(s: Session): Step | null {
   return s.steps[s.at] ?? null;
+}
+
+function said(s: Session, heard: string, word: string, mode: "strict" | "loose"): boolean {
+  return saidWord(heard, word, mode, s.words.map((w) => w.word));
 }
 
 function screenFor(s: Session): Screen {
@@ -91,19 +105,16 @@ function screenFor(s: Session): Screen {
   const base = {
     progress: { done: Math.min(s.at, s.steps.length), total: s.steps.length },
     stars: s.stars,
-    totalStars: LESSON.words.length,
+    totalStars: s.words.length,
   };
-  if (!step) {
-    return { ...base, phase: "done", picture: "🏆", label: null, labelPl: null, choices: null, expect: "none" };
-  }
+  const empty = { picture: null, label: null, labelPl: null, promptPl: null, choices: null };
+  if (!step) return { ...base, ...empty, phase: "done", picture: "🏆", expect: "none" };
   if (step.kind === "tap") {
     return {
       ...base,
+      ...empty,
       phase: "tap",
-      picture: null,
-      label: null,
-      labelPl: null,
-      choices: step.choices.map((w) => ({ id: w.id, emoji: w.emoji })),
+      choices: step.choices.map((w) => ({ id: w.id, emoji: w.emoji! })),
       expect: "tap",
     };
   }
@@ -112,11 +123,13 @@ function screenFor(s: Session): Screen {
   const showLabel = step.kind === "teach" || s.drill !== null;
   return {
     ...base,
+    ...empty,
     phase: step.kind,
     picture: step.word.emoji,
     label: showLabel ? step.word.word : null,
     labelPl: showLabel ? step.word.pl : null,
-    choices: null,
+    // A word with no picture is asked for by showing its Polish meaning.
+    promptPl: !showLabel && !step.word.emoji ? step.word.pl : null,
     expect: "speech",
   };
 }
@@ -129,7 +142,7 @@ function ask(s: Session): Part & { mustSay: string | null; mustNotSay: string | 
     const weak = [...s.weak];
     const weakText = weak.length ? ` Words to practise again next time: ${weak.join(", ")}.` : "";
     return {
-      brief: `The lesson is over. The child earned ${s.stars} of ${LESSON.words.length} stars.${weakText} Congratulate them and say goodbye in a funny way.`,
+      brief: `The lesson is over. The child earned ${s.stars} of ${s.words.length} stars.${weakText} Congratulate them and say goodbye in a funny way.`,
       fallback: `We are done! You got ${s.stars} stars. Great job, see you next time!`,
       mustSay: null,
       mustNotSay: null,
@@ -138,49 +151,50 @@ function ask(s: Session): Part & { mustSay: string | null; mustNotSay: string | 
   const w = step.word.word;
   const firstOfKind = !prev || prev.kind !== step.kind;
   if (step.kind === "teach") {
+    const shown = step.word.emoji ? `A picture for "${w}" is now on the screen` : `The word "${w}" is now written on the screen`;
     return {
-      brief: `A picture of a ${w} is now on the screen. Tell the child this is a "${w}", saying the word clearly, and ask them to say "${w}".`,
-      fallback: `Look! This is a ${w}. Can you say ${w}?`,
+      brief: `${shown}. Present the English word "${w}" in a short natural sentence, saying it clearly, and ask the child to say "${w}".`,
+      fallback: `Look! ${w}. Can you say ${w}?`,
       mustSay: w,
       mustNotSay: null,
     };
   }
   if (step.kind === "tap") {
     return {
-      brief: `${firstOfKind ? "Announce a tapping game: three pictures are on the screen. " : ""}Ask the child to tap the ${w}.`,
-      fallback: `${firstOfKind ? "Now a game! " : ""}Tap the ${w}!`,
+      brief: `${firstOfKind ? "Announce a tapping game: three pictures are on the screen. " : ""}Ask the child to tap the picture for "${w}".`,
+      fallback: `${firstOfKind ? "Now a game! " : ""}Tap: ${w}!`,
       mustSay: w,
       mustNotSay: null,
     };
   }
+  const announce = firstOfKind && s.mode === "full" ? "Announce the final check: the child now has to remember the words. " : "";
+  if (step.word.emoji) {
+    return {
+      brief: `${announce}A picture is now on the screen. Ask the child what it is in English. You must NOT say the word "${w}" or give it away.`,
+      fallback: `${announce ? "Now the big check! " : ""}What is this?`,
+      mustSay: null,
+      mustNotSay: w,
+    };
+  }
   return {
-    brief: `${firstOfKind ? "Announce the final check: you show a picture and the child says the word. " : ""}A picture is now on the screen. Ask the child what it is. You must NOT say the word "${w}" or give it away.`,
-    fallback: `${firstOfKind ? "Now the big check! " : ""}What is this?`,
+    brief: `${announce}A Polish word is now written on the screen. Ask the child how to say it in English. You must NOT say the word "${w}" or give it away.`,
+    fallback: `${announce ? "Now the big check! " : ""}How do you say this in English?`,
     mustSay: null,
     mustNotSay: w,
   };
 }
 
-function directive(
-  s: Session,
-  event: Part | null,
-  expression: Expression,
-  /** When set, the line is fully described by the event and no new question is asked. */
-  override?: { mustSay: string | null; mustNotSay: string | null },
-): Directive {
+interface Extra {
+  /** The line is fully described by the event; no new task is introduced. */
+  same?: { mustSay: string | null; mustNotSay: string | null };
+  result?: Directive["result"];
+}
+
+function directive(s: Session, event: Part | null, expression: Expression, extra: Extra = {}): Directive {
   const done = current(s) === null;
-  const reaction = !event || event.quiet ? null : expression === "happy" ? "good" : expression === "thinking" ? "retry" : null;
-  if (override) {
-    return {
-      before: null,
-      after: event!,
-      ...override,
-      reaction,
-      expression,
-      screen: screenFor(s),
-      weakWords: [...s.weak],
-    };
-  }
+  const reaction: Directive["reaction"] = !event || event.quiet ? null : expression === "happy" ? "good" : expression === "thinking" ? "retry" : null;
+  const common = { reaction, screen: screenFor(s), weakWords: [...s.weak], result: extra.result ?? null };
+  if (extra.same) return { before: null, after: event!, ...extra.same, expression, ...common };
   const next = ask(s);
   return {
     before: event,
@@ -188,9 +202,7 @@ function directive(
     mustSay: next.mustSay,
     mustNotSay: next.mustNotSay,
     expression: done ? "cheer" : expression,
-    reaction,
-    screen: screenFor(s),
-    weakWords: [...s.weak],
+    ...common,
   };
 }
 
@@ -202,11 +214,15 @@ function goNext(s: Session) {
 }
 
 export function start(s: Session): Directive {
+  const what =
+    s.mode === "recheck"
+      ? `say that this is a quick check of the words from "${s.title}"`
+      : `say that today's topic is "${s.title}"`;
   return directive(
     s,
     {
-      brief: `The lesson is starting. Greet the child warmly, say your name, and say that today you will learn about ${LESSON.title.toLowerCase()}.`,
-      fallback: `Hello! I am Pip the fox. Today we learn about ${LESSON.title.toLowerCase()}!`,
+      brief: `The lesson is starting. Greet the child warmly, say your name, and ${what}.`,
+      fallback: `Hello! I am Pip the fox. Today: ${s.title}!`,
       quiet: true,
     },
     "happy",
@@ -224,7 +240,7 @@ export function expectsWord(s: Session, heard: string): boolean {
   const step = current(s);
   if (!step || step.kind === "tap" || !heard) return false;
   const strict = step.kind === "check" && !s.drill;
-  return said(heard, step.word.word, strict ? "strict" : "loose");
+  return said(s, heard, step.word.word, strict ? "strict" : "loose");
 }
 
 export function onSpeech(s: Session, heard: string): Directive {
@@ -241,12 +257,12 @@ export function onSpeech(s: Session, heard: string): Directive {
   const askAgain = !heard && s.silent < SILENT_MAX;
 
   if (step.kind === "teach") {
-    if (askAgain) return directive(s, NOT_HEARD, "thinking", { mustSay: null, mustNotSay: null });
+    if (askAgain) return directive(s, NOT_HEARD, "thinking", { same: { mustSay: null, mustNotSay: null } });
     if (!heard) {
       goNext(s);
       return directive(s, { brief: "You still could not hear the child. Say that is okay and move on.", fallback: "That is okay, let us go on!", quiet: true }, "neutral");
     }
-    if (said(heard, w, "loose")) {
+    if (said(s, heard, w, "loose")) {
       goNext(s);
       return directive(s, { brief: `The child repeated "${w}" well. Praise them in a few words.`, fallback: "Very good!" }, "happy");
     }
@@ -259,14 +275,15 @@ export function onSpeech(s: Session, heard: string): Directive {
       s,
       { brief: `You heard "${heard}" instead of "${w}". Say "${w}" again slowly and clearly and ask the child to repeat it.`, fallback: `Listen: ${w}. Say ${w}!` },
       "thinking",
-      { mustSay: w, mustNotSay: null },
+      { same: { mustSay: w, mustNotSay: null } },
     );
   }
 
   // The check.
   if (s.drill) {
     s.drill.attempts += 1;
-    if (said(heard, w, "loose")) s.drill.good += 1;
+    const gotIt = said(s, heard, w, "loose");
+    if (gotIt) s.drill.good += 1;
     if (s.drill.good >= DRILL_GOOD_NEEDED) {
       goNext(s);
       return directive(s, { brief: `The child repeated "${w}" three times. Praise them warmly.`, fallback: "Super! You said it three times!" }, "happy");
@@ -276,23 +293,27 @@ export function onSpeech(s: Session, heard: string): Directive {
       return directive(s, { brief: `The child practised "${w}" many times. Say "good try" warmly; you will practise it again another day.`, fallback: "Good try! We will practise that one again." }, "neutral");
     }
     const left = DRILL_GOOD_NEEDED - s.drill.good;
-    const gotIt = heard && said(heard, w, "loose");
     return directive(
       s,
       gotIt
         ? { brief: `Good repeat. Praise in two or three words, then say "${w}" once and ask the child to say it again (${left} more to go).`, fallback: `Good! Again: ${w}!` }
         : { brief: `That repeat was not clear. Say "${w}" slowly and ask the child to repeat it.`, fallback: `Listen: ${w}. Say ${w}!` },
       gotIt ? "happy" : "thinking",
-      { mustSay: w, mustNotSay: null },
+      { same: { mustSay: w, mustNotSay: null } },
     );
   }
 
-  if (askAgain) return directive(s, NOT_HEARD, "thinking", { mustSay: null, mustNotSay: w });
+  if (askAgain) return directive(s, NOT_HEARD, "thinking", { same: { mustSay: null, mustNotSay: w } });
 
-  if (said(heard, w, "strict")) {
+  if (said(s, heard, w, "strict")) {
     s.stars += 1;
     goNext(s);
-    return directive(s, { brief: `The child correctly said "${w}" and earned a star. Praise them.`, fallback: `Yes! It is a ${w}! You get a star!` }, "happy");
+    return directive(
+      s,
+      { brief: `The child correctly said "${w}" and earned a star. Praise them.`, fallback: `Yes! ${w}! You get a star!` },
+      "happy",
+      { result: { wordId: step.word.id, correct: true } },
+    );
   }
 
   s.tries += 1;
@@ -300,11 +321,11 @@ export function onSpeech(s: Session, heard: string): Directive {
     return directive(
       s,
       {
-        brief: `${heard ? `The child answered "${heard}", which is wrong` : "The child did not answer"}; the picture shows a ${w}. Encourage them and give one small hint (the first sound of the word, or what this animal does or sounds like), then ask them to try again. You must NOT say the word "${w}".`,
+        brief: `${heard ? `The child answered "${heard}", which is wrong` : "The child did not answer"}; the right answer is "${w}". Encourage them and give one small hint (the first sound of the word, or a simple clue about what it means), then ask them to try again. You must NOT say the word "${w}".`,
         fallback: `Not quite. It starts with ${w[0].toUpperCase()}. Try again!`,
       },
       "thinking",
-      { mustSay: null, mustNotSay: w },
+      { same: { mustSay: null, mustNotSay: w } },
     );
   }
 
@@ -313,11 +334,11 @@ export function onSpeech(s: Session, heard: string): Directive {
   return directive(
     s,
     {
-      brief: `The child could not name the picture. Tell them kindly that it is a "${w}", then ask them to say "${w}" after you. Ask for one repeat only in this turn.`,
-      fallback: `It is a ${w}. Say it with me: ${w}!`,
+      brief: `The child could not give the answer. Tell them kindly that the word is "${w}", then ask them to say "${w}" after you. Ask for one repeat only in this turn.`,
+      fallback: `It is: ${w}. Say it with me: ${w}!`,
     },
     "thinking",
-    { mustSay: w, mustNotSay: null },
+    { same: { mustSay: w, mustNotSay: null }, result: { wordId: step.word.id, correct: false } },
   );
 }
 
@@ -327,13 +348,20 @@ export function onTap(s: Session, choiceId: string): Directive {
   const w = step.word.word;
   if (choiceId === step.word.id) {
     goNext(s);
-    return directive(s, { brief: `The child tapped the ${w} correctly. Praise them in a few words.`, fallback: "Yes, well done!" }, "happy");
+    return directive(s, { brief: `The child tapped the right picture, "${w}". Praise them in a few words.`, fallback: "Yes, well done!" }, "happy");
   }
   const chosen = step.choices.find((c) => c.id === choiceId)?.word ?? "something else";
   return directive(
     s,
-    { brief: `The child tapped the ${chosen}, but you asked for the ${w}. Do not praise the tap. Say kindly that this one is a ${chosen}, and ask them to tap the ${w}.`, fallback: `That is a ${chosen}. Tap the ${w}!` },
+    { brief: `The child tapped the picture for "${chosen}", but you asked for "${w}". Do not praise the tap. Say kindly that this one is "${chosen}", and ask them to tap "${w}".`, fallback: `That one is ${chosen}. Tap: ${w}!` },
     "thinking",
-    { mustSay: w, mustNotSay: null },
+    { same: { mustSay: w, mustNotSay: null } },
   );
+}
+
+/** What the child tapped, in words, for the transcript. */
+export function tapLabel(s: Session, choiceId: string): string {
+  const step = current(s);
+  const word = step?.kind === "tap" ? step.choices.find((c) => c.id === choiceId)?.word : undefined;
+  return `[tapped ${word ?? "a picture"}]`;
 }

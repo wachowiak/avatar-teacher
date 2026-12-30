@@ -1,7 +1,12 @@
 # Avatar Teacher
 
-First slice: Pip the fox teaches five animal words by voice. The child repeats each
-word, taps the right picture, then names each picture in a final check.
+Pip the fox teaches English words by voice. In a lesson the child repeats each word,
+taps the right picture, then names each picture in a final check.
+
+- **Pupils** tap their own picture, then "Today's lesson". Finished lessons can be
+  checked again.
+- **Parents** open the "For parents" link (http://localhost:5173/#/parent) to add
+  pupils, paste a word list for a lesson, and see results and transcripts.
 
 ## Run
 
@@ -27,6 +32,8 @@ downloads the voice and speech models (about 1 GB) into `node_modules`.
 | Variable | Default | Meaning |
 |---|---|---|
 | `TEACHER_MODEL` | `haiku` | Claude model for the teacher's lines |
+| `PROPOSE_MODEL` | `sonnet` | Claude model that proposes meanings and pictures |
+| `DB_FILE` | `data/avatar-teacher.db` | Where results are saved |
 | `TTS_VOICE` | `af_heart` | Kokoro voice, for example `af_bella`, `am_puck`, `bf_emma` |
 | `TTS_SPEED` | `0.9` | Speaking speed |
 | `FAST_STT_MODEL` | `onnx-community/moonshine-base-ONNX` | Quick speech model; set to an empty value to use only Whisper |
@@ -37,10 +44,18 @@ downloads the voice and speech models (about 1 GB) into `node_modules`.
 `npm run smoke` plays a whole lesson: the voice model speaks a child's answers and
 the speech model transcribes them.
 
+## What is saved
+
+Pupils, lessons, the outcome of every final-check word, and the text of what was
+said are kept in `data/avatar-teacher.db` (SQLite). No audio is stored. Delete the
+file to start afresh.
+
 ## Where things are
 
+- `server/db.ts`: the database
+- `server/propose.ts`: Polish meanings and pictures proposed for a pasted word list
+
 - `server/lesson.ts`: lesson rules (tries, hints, the repeat drill, stars)
-- `server/words.ts`: the hard-coded word list
 - `server/match.ts`: deciding by sound whether the child said the expected word
 - `server/claude.ts`, `server/tts.ts`, `server/stt.ts`, `server/hear.ts`: teacher, voice, listening
-- `src/`: the page (fox, pictures, talk button)
+- `src/Lesson.tsx`, `src/Home.tsx`, `src/Parent.tsx`: the lesson, the pupil pages, the parent page

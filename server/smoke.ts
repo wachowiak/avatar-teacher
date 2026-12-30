@@ -6,10 +6,11 @@ import { Teacher, teacherLine } from "./claude.ts";
 import { newSession, onSpeech, onTap, start, type Directive } from "./lesson.ts";
 import { hear } from "./hear.ts";
 import { STT_RATE } from "./stt.ts";
+import { DEMO_LESSON } from "./words.ts";
 import { speak } from "./tts.ts";
 
 const pip = new Teacher();
-const s = newSession("smoke");
+const s = newSession("smoke", DEMO_LESSON);
 
 function resample(samples: Float32Array, from: number, to: number): Float32Array {
   const out = new Float32Array(Math.floor((samples.length * to) / from));
@@ -69,6 +70,6 @@ while (s.at < s.steps.length) {
     await teacher(onSpeech(s, heard));
   }
 }
-console.log(`\nDone. Stars: ${s.stars}/${s.steps.length / 3}. Weak words: ${[...s.weak].join(", ") || "none"}`);
+console.log(`\nDone. Stars: ${s.stars}/${s.words.length}. Weak words: ${[...s.weak].join(", ") || "none"}`);
 pip.close();
 process.exit(0);

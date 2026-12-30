@@ -15,6 +15,8 @@ export interface Screen {
   label: string | null;
   /** Polish meaning of the label. */
   labelPl: string | null;
+  /** In the check, a word with no picture is asked for by showing its Polish meaning. */
+  promptPl: string | null;
   /** Pictures to tap, in the tapping game. */
   choices: Choice[] | null;
   /** What the child is expected to do next. */
@@ -68,4 +70,64 @@ export type StreamEvent =
 export interface Clips {
   good: string[];
   retry: string[];
+}
+
+// ---- pupils, lessons and results
+
+export interface ChildInfo {
+  id: number;
+  name: string;
+  emoji: string;
+  /** False for a child who cannot read yet: no captions, voice and pictures only. */
+  reads: boolean;
+  /** A pasted word list longer than this is split into several lessons. */
+  wordsPerLesson: number;
+}
+
+export interface LessonSummary {
+  id: number;
+  title: string;
+  words: number;
+  /** The whole lesson has been finished at least once. */
+  done: boolean;
+  /** Stars in the most recent finished run, if any. */
+  lastStars: number | null;
+}
+
+export interface ChildHome {
+  child: ChildInfo;
+  /** The next lesson to do, or null when everything is finished. */
+  today: LessonSummary | null;
+  /** Finished lessons, newest first, for a recheck. */
+  lessons: LessonSummary[];
+}
+
+/** A word as the parent enters or confirms it. */
+export interface WordDraft {
+  word: string;
+  pl: string;
+  emoji: string | null;
+}
+
+export type WordStatus = "new" | "practising" | "learnt" | "weak";
+
+export interface LessonResults {
+  id: number;
+  title: string;
+  createdAt: string;
+  words: (WordDraft & { status: WordStatus; rightDays: number; wrong: number })[];
+  runs: {
+    id: number;
+    mode: "full" | "recheck";
+    startedAt: string;
+    finishedAt: string | null;
+    stars: number;
+    total: number;
+  }[];
+}
+
+export interface TranscriptLine {
+  who: "child" | "teacher";
+  text: string;
+  at: string;
 }

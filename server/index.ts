@@ -2,7 +2,9 @@ import express from "express";
 import { randomUUID } from "node:crypto";
 import type { Clips, StreamEvent } from "../shared/types.ts";
 import { Teacher, teacherLine } from "./claude.ts";
-import { newSession, onSpeech, onTap, start, type Directive, type Session } from "./lesson.ts";
+import * as db from "./db.ts";
+import { newSession, onSpeech, onTap, start, tapLabel, type Directive, type Session } from "./lesson.ts";
+import { propose } from "./propose.ts";
 import { hear } from "./hear.ts";
 import { warmStt } from "./stt.ts";
 import { speak } from "./tts.ts";
@@ -12,6 +14,8 @@ const PORT = Number(process.env.PORT ?? 3001);
 interface Live {
   session: Session;
   teacher: Teacher;
+  /** The saved record of this run of the lesson. */
+  runId: number;
   lastUsed: number;
 }
 const sessions = new Map<string, Live>();
@@ -52,7 +56,8 @@ function sentences(line: string): string[] {
 async function reply(
   res: express.Response,
   live: Live,
-  work: () => Promise<{ d: Directive; heard: string; sttMs: number }>,
+  /** `said` is what goes into the transcript for the child's side of this turn. */
+  work: () => Promise<{ d: Directive; heard: string; said: string; sttMs: number }>,
 ) {
   const began = performance.now();
   res.setHeader("Content-Type", "application/x-ndjson");
@@ -60,7 +65,9 @@ async function reply(
   const send = (event: StreamEvent) => res.write(JSON.stringify(event) + "\n");
   try {
     live.lastUsed = Date.now();
-    const { d, heard, sttMs } = await work();
+    const { d, heard, said, sttMs } = await work();
+    db.addTranscript(live.runId, "child", said);
+    if (d.result) db.addAnswer(live.runId, Number(d.result.wordId), d.result.correct);
     send({
       type: "verdict",
       sessionId: live.session.id,
@@ -97,8 +104,12 @@ async function reply(
     console.log(
       `[turn] heard=${JSON.stringify(heard)} reaction=${d.reaction} say=${JSON.stringify(say)} stt=${timings.stt}ms claude=${timings.claude}ms firstAudio=${timings.firstAudio}ms total=${timings.total}ms`,
     );
+    db.addTranscript(live.runId, "teacher", say);
     const over = d.screen.phase === "done";
-    if (over) live.teacher.close();
+    if (over) {
+      db.finishRun(live.runId, live.session.stars);
+      live.teacher.close();
+    }
     send({ type: "done", pl: line.pl, weakWords: over ? d.weakWords : [], timings });
   } catch (e) {
     console.error(e);
@@ -142,10 +153,19 @@ app.get("/api/clips", async (_req, res, next) => {
   }
 });
 
-app.post("/api/lesson/start", (_req, res) => {
-  const live: Live = { session: newSession(randomUUID()), teacher: new Teacher(), lastUsed: Date.now() };
-  sessions.set(live.session.id, live);
-  void reply(res, live, async () => ({ d: start(live.session), heard: "", sttMs: 0 }));
+app.post("/api/lesson/start", (req, res) => {
+  const lesson = db.getLesson(Number(req.body?.lessonId));
+  if (!lesson || lesson.words.length === 0) return void res.status(404).json({ error: "This lesson no longer exists." });
+  const mode = req.body?.mode === "recheck" ? "recheck" : "full";
+  const session = newSession(randomUUID(), lesson, mode);
+  const live: Live = {
+    session,
+    teacher: new Teacher(),
+    runId: db.startRun(lesson.id, mode, lesson.words.length),
+    lastUsed: Date.now(),
+  };
+  sessions.set(session.id, live);
+  void reply(res, live, async () => ({ d: start(session), heard: "", said: "", sttMs: 0 }));
 });
 
 // The child's speech: raw 32-bit float samples, 16 kHz, mono.
@@ -160,7 +180,7 @@ app.post(
       const samples = new Float32Array(new Uint8Array(body).buffer, 0, Math.floor(body.length / 4));
       const { heard, ms, by } = await hear(live.session, samples);
       console.log(`[hear] ${JSON.stringify(heard)} by the ${by} model in ${Math.round(ms)} ms`);
-      return { d: onSpeech(live.session, heard), heard, sttMs: ms };
+      return { d: onSpeech(live.session, heard), heard, said: heard || "[nothing heard]", sttMs: ms };
     });
   },
 );
@@ -168,11 +188,81 @@ app.post(
 app.post("/api/lesson/:id/tap", (req, res) => {
   const live = find(req, res);
   if (!live) return;
-  void reply(res, live, async () => ({
-    d: onTap(live.session, String(req.body?.choice ?? "")),
-    heard: "",
-    sttMs: 0,
-  }));
+  const choice = String(req.body?.choice ?? "");
+  void reply(res, live, async () => {
+    const said = tapLabel(live.session, choice);
+    return { d: onTap(live.session, choice), heard: "", said, sttMs: 0 };
+  });
+});
+
+// ---- pupils
+
+app.get("/api/children", (_req, res) => {
+  res.json(db.listChildren());
+});
+
+app.get("/api/children/:id/home", (req, res) => {
+  const home = db.childHome(Number(req.params.id));
+  if (!home) return void res.status(404).json({ error: "This pupil no longer exists." });
+  res.json(home);
+});
+
+// ---- the parent page
+
+app.post("/api/parent/children", (req, res) => {
+  const name = String(req.body?.name ?? "").trim();
+  if (!name) return void res.status(400).json({ error: "Give the pupil a name." });
+  const reads = req.body?.reads !== false;
+  const perLesson = Math.round(Number(req.body?.wordsPerLesson)) || (reads ? 10 : 6);
+  const id = db.addChild({
+    name,
+    emoji: String(req.body?.emoji ?? "").trim() || "🙂",
+    reads,
+    wordsPerLesson: Math.min(30, Math.max(2, perLesson)),
+  });
+  res.json(db.getChild(id));
+});
+
+app.delete("/api/parent/children/:id", (req, res) => {
+  db.deleteChild(Number(req.params.id));
+  res.json({ ok: true });
+});
+
+app.post("/api/parent/propose", async (req, res, next) => {
+  try {
+    res.json(await propose(String(req.body?.text ?? "")));
+  } catch (e) {
+    next(e);
+  }
+});
+
+app.post("/api/parent/lessons", (req, res) => {
+  const child = db.getChild(Number(req.body?.childId));
+  const title = String(req.body?.title ?? "").trim();
+  const words = (Array.isArray(req.body?.words) ? req.body.words : [])
+    .map((w: Record<string, unknown>) => ({
+      word: String(w.word ?? "").trim(),
+      pl: String(w.pl ?? "").trim(),
+      emoji: String(w.emoji ?? "").trim() || null,
+    }))
+    .filter((w: { word: string }) => w.word);
+  if (!child) return void res.status(400).json({ error: "Choose a pupil." });
+  if (!title) return void res.status(400).json({ error: "Give the lesson a title." });
+  if (words.length === 0) return void res.status(400).json({ error: "The lesson has no words." });
+  res.json({ lessons: db.addLessons(child.id, title, words, child.wordsPerLesson) });
+});
+
+app.delete("/api/parent/lessons/:id", (req, res) => {
+  db.deleteLesson(Number(req.params.id));
+  res.json({ ok: true });
+});
+
+app.get("/api/parent/children/:id/results", (req, res) => {
+  res.json(db.results(Number(req.params.id)));
+});
+
+app.get("/api/parent/runs/:id/transcript", (req, res) => {
+  res.json(db.getTranscript(Number(req.params.id)));
 });
 
 app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {

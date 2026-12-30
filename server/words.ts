@@ -1,13 +1,14 @@
-// The hard-coded lesson for the first slice. Later this comes from the parent's form.
-
 export interface Word {
+  /** Database id, as text. */
   id: string;
   word: string;
-  emoji: string;
+  /** A picture for the word, or null when no emoji shows it clearly. */
+  emoji: string | null;
   pl: string;
 }
 
-export const LESSON: { title: string; words: Word[] } = {
+/** A built-in lesson for `npm run smoke`, which runs without the database. */
+export const DEMO_LESSON: { title: string; words: Word[] } = {
   title: "Animals",
   words: [
     { id: "cat", word: "cat", emoji: "🐱", pl: "kot" },

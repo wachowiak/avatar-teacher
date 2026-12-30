@@ -23,6 +23,7 @@ Rules:
 - Do only what the message asks for this turn. Never script the child's replies or later turns.
 - Warm, playful, encouraging. Vary your praise. A tiny joke or a fox sound now and then is welcome.
 - If told not to say a word, do not say it in any form.
+- When asked to say a word, write it at least once as a normal whole word. Never split it with dots or hyphens (write apple, not ap-ple).
 - Plain spoken text only: no emojis, no stage directions, no quotation marks, no lists.
 
 Reply in exactly one of these formats and nothing else.
@@ -179,4 +180,45 @@ export async function teacherLine(
     console.warn(`[claude] using the fallback line: ${(e as Error).message}`);
     return { before: d.before?.fallback ?? "", after: d.after.fallback, pl: "", fallback: true };
   }
+}
+
+/** One question, one answer, in a fresh process. Used outside lessons, where a second of start-up does not matter. */
+export function askOnce(system: string, prompt: string, model: string, timeoutMs = 60_000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      "claude",
+      [
+        "-p",
+        "--model", model,
+        "--tools", "",
+        "--strict-mcp-config",
+        "--setting-sources", "",
+        "--disable-slash-commands",
+        "--no-session-persistence",
+        "--system-prompt", system,
+        "--output-format", "json",
+      ],
+      { cwd: tmpdir(), stdio: ["pipe", "pipe", "pipe"] },
+    );
+    let out = "";
+    let err = "";
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error(`claude did not answer within ${Math.round(timeoutMs / 1000)} s`));
+    }, timeoutMs);
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (err += d));
+    child.on("error", (e) => (clearTimeout(timer), reject(e)));
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      try {
+        const parsed = JSON.parse(out);
+        if (code !== 0 || parsed.is_error || typeof parsed.result !== "string") throw new Error(String(parsed.result ?? err));
+        resolve(parsed.result);
+      } catch (e) {
+        reject(new Error(`claude failed: ${(e as Error).message || err || out}`.slice(0, 400)));
+      }
+    });
+    child.stdin.end(prompt);
+  });
 }
